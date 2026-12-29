@@ -3,6 +3,9 @@ use serde_json::Value;
 
 pub(super) fn parse(value: &Value, id: &str) -> Result<Vec<Hit>, String> {
     let results = match id {
+        "brave" if value.get("query").is_some() && value.get("web").is_none_or(Value::is_null) => {
+            return Ok(Vec::new());
+        }
         "brave" => value.pointer("/web/results"),
         _ => value.get("results"),
     };
@@ -75,6 +78,25 @@ mod tests {
             assert_eq!(hits[0].source, id);
             assert!(parse(&json!({"error":"invalid key"}), id).is_err());
         }
+        assert!(
+            parse(&json!({"query": {"original": "nothing"}}), "brave")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            parse(
+                &json!({"query": {"original": "nothing"}, "web": null}),
+                "brave"
+            )
+            .unwrap()
+            .is_empty()
+        );
+        assert!(
+            parse(&json!({"web": {"results": []}}), "brave")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(parse(&json!({"web": {}}), "brave").is_err());
         assert!(
             parse(
                 &json!({"results":[{"title":"Bad","url":"javascript:alert(1)"}]}),
