@@ -338,27 +338,9 @@
   transform: rotate(180deg);
 }
 .detail-content {
+  min-width: 0;
   border-top: 1px solid #edf1ec;
   padding: 7px 16px 15px;
-}
-.detail-content > div {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 0;
-  font-size: 10px;
-  color: #8a9c8d;
-}
-.detail-content > div span {
-  font:
-    10px ui-monospace,
-    monospace;
-  color: #8ab39a;
-}
-.detail-content > div strong {
-  font-weight: 620;
-  color: #587061;
-  margin-left: auto;
 }
 .detail-content button {
   border: 0;

@@ -66,6 +66,9 @@
   font-size: 11px;
   margin: 7px 0 22px;
 }
+.run-trace {
+  min-width: 0;
+}
 .trace-total {
   display: flex;
   justify-content: space-between;
@@ -90,6 +93,7 @@
   font-size: 11px;
 }
 .trace-event-heading strong {
+  min-width: 0;
   color: #3a5441;
   overflow: hidden;
   text-overflow: ellipsis;
