@@ -128,6 +128,15 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
         max_results: active.max_results,
       })
   }, [selected])
+  const graphSources = [...sources].sort(
+    (a, b) =>
+      Number(a.id.startsWith('custom-')) - Number(b.id.startsWith('custom-')) ||
+      a.id.localeCompare(b.id),
+  )
+  const defaultPosition = (index: number): Coordinates => ({
+    x: 355 + Math.floor(index / 70) * 320,
+    y: 42 + (index % 70) * 128,
+  })
   const nodes: Node<GraphData>[] = [
     {
       id: 'dispatch',
@@ -143,11 +152,11 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
         selected: false,
       },
     },
-    ...sources.map((source, index) => ({
+    ...graphSources.map((source, index) => ({
       id: source.id,
       type: 'card',
       deletable: false,
-      position: layout.positions[source.id] ?? { x: 355, y: 42 + index * 128 },
+      position: layout.positions[source.id] ?? defaultPosition(index),
       data: {
         label: source.name,
         detail: source.endpoint || source.command || source.description,
@@ -202,10 +211,7 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
   useEffect(() => {
     setGraphEdges(edges)
   }, [sources])
-  function begin(
-    kind: Source['kind'],
-    position: Coordinates = { x: 355, y: 42 + sources.length * 128 },
-  ) {
+  function begin(kind: Source['kind'], position: Coordinates = defaultPosition(sources.length)) {
     setSelected(null)
     setDraft({ ...defaults, kind })
     setDraftPosition(position)
@@ -227,13 +233,7 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
       else {
         const { id } = await onAdd(input)
         if (draftPosition) {
-          const existing = Object.fromEntries(
-            sources.map((source, index) => [
-              source.id,
-              layout.positions[source.id] ?? { x: 355, y: 42 + index * 128 },
-            ]),
-          )
-          const next = { positions: { ...existing, [id]: draftPosition } }
+          const next = { positions: { ...layout.positions, [id]: draftPosition } }
           setLayout(next)
           await persist(next)
         }
