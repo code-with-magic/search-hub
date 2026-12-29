@@ -1,0 +1,17 @@
+[package]
+name = "search-hub-service"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+search-hub-core = { path = "../core" }
+search-hub-sources = { path = "../sources" }
+search-hub-connectors = { path = "../connectors" }
+search-hub-storage = { path = "../storage" }
+reqwest.workspace = true
+serde_json.workspace = true
+url.workspace = true
+futures = "0.3"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time"] }

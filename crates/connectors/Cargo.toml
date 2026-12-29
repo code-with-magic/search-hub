@@ -1,0 +1,11 @@
+[package]
+name = "search-hub-connectors"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+search-hub-core = { path = "../core" }
+search-hub-storage = { path = "../storage" }
+serde_json.workspace = true
+url.workspace = true
+tokio = { version = "1", features = ["process", "io-util", "time", "macros", "rt"] }

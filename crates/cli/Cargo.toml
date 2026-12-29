@@ -1,0 +1,13 @@
+[package]
+name = "search-hub"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+search-hub-core = { path = "../core" }
+search-hub-storage = { path = "../storage" }
+search-hub-service = { path = "../service" }
+search-hub-api = { path = "../api" }
+clap = { version = "4.5", features = ["derive", "env"] }
+tokio = { version = "1", features = ["full"] }
+serde_json.workspace = true

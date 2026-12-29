@@ -1,0 +1,10 @@
+[package]
+name = "search-hub-storage"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+search-hub-core = { path = "../core" }
+rusqlite = { version = "0.36", features = ["bundled"] }
+serde_json.workspace = true
+url.workspace = true
