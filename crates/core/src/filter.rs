@@ -49,14 +49,19 @@ pub fn apply(hits: Vec<Hit>, config: &FilterConfig) -> (Vec<Hit>, FilterStats) {
             .iter()
             .any(|term| !term.trim().is_empty() && text.contains(&term.trim().to_lowercase()))
             || config.exclude_domains.iter().any(|domain| {
-                let domain = domain.trim().trim_start_matches('.').to_lowercase();
+                let domain = domain.trim().trim_start_matches('.');
+                let domain = url::Url::parse(&format!("https://{domain}"))
+                    .ok()
+                    .and_then(|url| url.host_str().map(str::to_owned))
+                    .unwrap_or_default();
                 !domain.is_empty() && (host == domain || host.ends_with(&format!(".{domain}")))
             })
         {
             stats.excluded += 1;
             continue;
         }
-        if !seen_urls.insert(normalize_url(&hit.url)) {
+        let normalized_url = normalize_url(&hit.url);
+        if seen_urls.contains(&normalized_url) {
             stats.url_duplicates += 1;
             continue;
         }
@@ -68,6 +73,7 @@ pub fn apply(hits: Vec<Hit>, config: &FilterConfig) -> (Vec<Hit>, FilterStats) {
             stats.title_duplicates += 1;
             continue;
         }
+        seen_urls.insert(normalized_url);
         kept.push(hit);
     }
     stats.kept = kept.len();
@@ -180,5 +186,30 @@ mod tests {
             &FilterConfig::default(),
         );
         assert_eq!(kept.len(), 2);
+    }
+    #[test]
+    fn discarded_title_does_not_claim_its_url() {
+        let (kept, stats) = apply(
+            vec![
+                hit("Rust language tutorial overview", "https://one.org/first"),
+                hit("Rust language tutorial overview", "https://two.org/second"),
+                hit("A different subject altogether", "https://two.org/second"),
+            ],
+            &FilterConfig::default(),
+        );
+        assert_eq!(kept.len(), 2);
+        assert_eq!(stats.title_duplicates, 1);
+        assert_eq!(stats.url_duplicates, 0);
+    }
+
+    #[test]
+    fn excludes_unicode_domain_against_punycode_url() {
+        let config = FilterConfig {
+            exclude_domains: vec!["例子.中国".into()],
+            ..FilterConfig::default()
+        };
+        let (kept, stats) = apply(vec![hit("Example", "https://例子.中国/article")], &config);
+        assert!(kept.is_empty());
+        assert_eq!(stats.excluded, 1);
     }
 }
