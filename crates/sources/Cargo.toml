@@ -1,0 +1,9 @@
+[package]
+name = "search-hub-sources"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+search-hub-core = { path = "../core" }
+reqwest.workspace = true
+serde_json.workspace = true

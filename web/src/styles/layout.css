@@ -1,0 +1,137 @@
+.app-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+.site-header {
+  height: 74px;
+  background: #fff;
+  border-bottom: 1px solid var(--border);
+}
+.header-inner {
+  max-width: 1240px;
+  height: 100%;
+  padding: 0 34px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 70px;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: #1e3333;
+  font-size: 22px;
+  letter-spacing: -1.15px;
+  font-weight: 780;
+}
+.brand-symbol {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #176c65;
+  color: white;
+}
+.brand-accent {
+  color: #176c65;
+}
+.brand-period {
+  color: #eeb869;
+}
+.site-header nav {
+  height: 100%;
+  display: flex;
+  align-items: stretch;
+  gap: 24px;
+}
+.site-header nav button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 2px 3px 0;
+  background: none;
+  color: #7e8f8b;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.site-header nav button:hover {
+  color: #176c65;
+}
+.site-header nav button.nav-active {
+  color: #176c65;
+  border-color: #176c65;
+  font-weight: 650;
+}
+.header-status {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #7a8c87;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.online-indicator,
+.result-mode span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #3ba879;
+  display: inline-block;
+}
+.site-footer {
+  margin-top: auto;
+  border-top: 1px solid #e5ece7;
+  max-width: 100%;
+  width: 100%;
+  padding: 24px max(34px, calc((100vw - 1172px) / 2));
+  color: #93a19b;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.site-footer > div {
+  display: flex;
+  align-items: center;
+  gap: 17px;
+}
+.footer-brand {
+  font-size: 14px;
+  font-weight: 750;
+  letter-spacing: -0.5px;
+  color: #52746a;
+}
+.site-footer a {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #748982;
+}
+.site-footer a:hover {
+  color: #176c65;
+}
+.global-error {
+  background: #fff3f0;
+  color: #a7483c;
+  padding: 12px 30px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid #f1d3ca;
+}
+.global-error button {
+  border: 0;
+  background: none;
+  color: inherit;
+}
