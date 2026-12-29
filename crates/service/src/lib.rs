@@ -72,7 +72,8 @@ impl SearchHub {
     }
     pub fn model_ready(&self) -> Result<bool, String> {
         let config = self.model()?;
-        Ok(std::env::var(&config.api_key_env).is_ok_and(|key| !key.is_empty()))
+        Ok(search_hub_core::model_key_env_allowed(&config.api_key_env)
+            && std::env::var(&config.api_key_env).is_ok_and(|key| !key.is_empty()))
     }
     pub fn add_source(&self, input: &SourceInput) -> Result<String, String> {
         self.store.add_source(input)

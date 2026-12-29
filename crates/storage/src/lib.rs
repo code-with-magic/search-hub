@@ -367,13 +367,9 @@ impl Store {
         });
         if !valid_url
             || config.model.trim().is_empty()
-            || config.api_key_env.is_empty()
-            || !config
-                .api_key_env
-                .chars()
-                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            || !search_hub_core::model_key_env_allowed(&config.api_key_env)
         {
-            return Err("Use an HTTPS (or localhost) base URL ending in /, a model name, and an environment variable name".into());
+            return Err("Use an HTTPS (or localhost) base URL ending in /, a model name, and OPENAI_API_KEY or a SEARCH_HUB_MODEL_* variable".into());
         }
         let value = serde_json::to_string(config).map_err(|e| e.to_string())?;
         self.0.lock().map_err(|e| e.to_string())?.execute(
@@ -655,6 +651,12 @@ mod tests {
         };
         store.save_model(&model).unwrap();
         assert_eq!(store.model().unwrap().model, "local-model");
+        let mut unsafe_model = model.clone();
+        unsafe_model.api_key_env = "EXA_API_KEY".into();
+        assert!(store.save_model(&unsafe_model).is_err());
+        assert_eq!(store.model().unwrap().api_key_env, "OPENAI_API_KEY");
+        unsafe_model.api_key_env = "SEARCH_HUB_MODEL_LOCAL_KEY".into();
+        store.save_model(&unsafe_model).unwrap();
         let filter = FilterConfig {
             exclude_terms: vec!["spam".into()],
             ..FilterConfig::default()
