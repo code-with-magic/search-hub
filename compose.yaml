@@ -1,0 +1,18 @@
+services:
+  search-hub:
+    build: .
+    ports:
+      - "${SEARCH_HUB_HOST_BIND:-127.0.0.1}:${SEARCH_HUB_PORT:-8080}:8080"
+    environment:
+      SEARCH_HUB_DB: /app/data/search-hub.sqlite
+      KEENABLE_API_KEY: ${KEENABLE_API_KEY:-}
+      EXA_API_KEY: ${EXA_API_KEY:-}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      BRAVE_API_KEY: ${BRAVE_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - search-hub-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  search-hub-data:

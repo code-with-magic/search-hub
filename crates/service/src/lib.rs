@@ -17,6 +17,7 @@ use std::{
 pub struct SearchHub {
     store: Store,
     client: reqwest::Client,
+    provider_client: reqwest::Client,
 }
 
 impl SearchHub {
@@ -35,7 +36,17 @@ impl SearchHub {
             .user_agent("SearchHub/0.1 (multi-source search)")
             .build()
             .map_err(|e| e.to_string())?;
-        Ok(Self { store, client })
+        let provider_client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(8))
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent("SearchHub/0.1 (multi-source search)")
+            .build()
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            store,
+            client,
+            provider_client,
+        })
     }
 
     pub fn recent_runs(
@@ -113,7 +124,15 @@ impl SearchHub {
             let offset = started.elapsed().as_millis() as u64;
             let response = match source.kind.as_str() {
                 "cli" | "mcp" => search_hub_connectors::fetch(source, query).await,
-                "http" => search_hub_sources::fetch(&self.client, source, query).await,
+                "http" => {
+                    let client =
+                        if matches!(source.id.as_str(), "keenable" | "exa" | "tavily" | "brave") {
+                            &self.provider_client
+                        } else {
+                            &self.client
+                        };
+                    search_hub_sources::fetch(client, source, query).await
+                }
                 _ => Err("unknown source type".into()),
             };
             (response, offset, fetch_started.elapsed().as_millis() as u64)

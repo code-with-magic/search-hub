@@ -1,6 +1,7 @@
 mod custom;
 mod hackernews;
 mod openlibrary;
+mod providers;
 mod wikipedia;
 
 use search_hub_core::{Hit, Source};
@@ -11,6 +12,9 @@ pub async fn fetch(
     source: &Source,
     query: &str,
 ) -> Result<Vec<Hit>, String> {
+    if matches!(source.id.as_str(), "keenable" | "exa" | "tavily" | "brave") {
+        return fetch_provider(client, source, query).await;
+    }
     let limit = source.max_results.to_string();
     let (endpoint, args): (&str, Vec<(&str, &str)>) = match source.id.as_str() {
         "wikipedia" => (
@@ -40,7 +44,7 @@ pub async fn fetch(
         }
         _ => return Err("unknown source".into()),
     };
-    let mut response = client
+    let response = client
         .get(endpoint)
         .query(&args)
         .send()
@@ -48,6 +52,16 @@ pub async fn fetch(
         .map_err(|e| e.to_string())?
         .error_for_status()
         .map_err(|e| e.to_string())?;
+    let value = read_json(response).await?;
+    match source.id.as_str() {
+        "wikipedia" => Ok(wikipedia::parse(&value, &source.id)),
+        "openlibrary" => Ok(openlibrary::parse(&value, &source.id)),
+        "hackernews" => Ok(hackernews::parse(&value, &source.id)),
+        _ => custom::parse(&value, &source.id),
+    }
+}
+
+async fn read_json(mut response: reqwest::Response) -> Result<Value, String> {
     const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
@@ -56,13 +70,56 @@ pub async fn fetch(
         }
         body.extend_from_slice(&chunk);
     }
-    let value: Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
-    match source.id.as_str() {
-        "wikipedia" => Ok(wikipedia::parse(&value, &source.id)),
-        "openlibrary" => Ok(openlibrary::parse(&value, &source.id)),
-        "hackernews" => Ok(hackernews::parse(&value, &source.id)),
-        _ => custom::parse(&value, &source.id),
+    serde_json::from_slice(&body).map_err(|e| e.to_string())
+}
+
+fn key(name: &str) -> Result<String, String> {
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| format!("{name} is not configured"))
+}
+
+async fn fetch_provider(
+    client: &reqwest::Client,
+    source: &Source,
+    query: &str,
+) -> Result<Vec<Hit>, String> {
+    let limit = source.max_results;
+    let request = match source.id.as_str() {
+        "keenable" => {
+            if let Ok(api_key) = key("KEENABLE_API_KEY") {
+                client.post("https://api.keenable.ai/v1/search")
+                    .header("X-API-Key", api_key)
+                    .json(&serde_json::json!({"query": query, "max_results": limit}))
+            } else {
+                client.post("https://api.keenable.ai/v1/search/public")
+                    .header("X-Keenable-Title", "Search Hub")
+                    .json(&serde_json::json!({"query": query, "max_results": limit}))
+            }
+        }
+        "exa" => client.post("https://api.exa.ai/search")
+            .header("x-api-key", key("EXA_API_KEY")?)
+            .json(&serde_json::json!({"query": query, "numResults": limit, "contents": {"highlights": true}})),
+        "tavily" => client.post("https://api.tavily.com/search")
+            .bearer_auth(key("TAVILY_API_KEY")?)
+            .json(&serde_json::json!({"query": query, "max_results": limit, "search_depth": "basic"})),
+        "brave" => client.get("https://api.search.brave.com/res/v1/web/search")
+            .header("X-Subscription-Token", key("BRAVE_API_KEY")?)
+            .query(&[("q", query), ("count", &limit.min(20).to_string())]),
+        _ => return Err("unknown provider".into()),
+    };
+    let response = request
+        .send()
+        .await
+        .map_err(|_| "provider request failed".to_string())?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "provider returned HTTP {}",
+            response.status().as_u16()
+        ));
     }
+    providers::parse(&read_json(response).await?, &source.id)
 }
 
 fn strip_tags(input: &str) -> String {

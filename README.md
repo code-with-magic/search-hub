@@ -6,7 +6,7 @@
 
 只有一条执行拓扑：**查询分发 → 多源并发抓取 → 聚合 → 本地过滤 → 本地排序 / 微型 Agent → 格式输出**。没有串行搜索链。界面以搜索和结果为中心；搜索源页提供独立的节点蓝图画布，过滤规则和模型连接在设置页配置。
 
-- 并发检索 Wikipedia、Open Library、Hacker News；支持 SearXNG JSON、受限本地 CLI 和 MCP stdio 工具作为自定义搜索源。
+- 并发检索 Wikipedia、Open Library、Hacker News；另内置可选的 Keenable、Exa、Tavily、Brave HTTP 搜索源；支持 SearXNG JSON、受限本地 CLI 和 MCP stdio 工具作为自定义搜索源。
 - 本地模式：按查询相关性排序，排除指定词和域名，规范化 URL 去重，再按可配置的标题相似度去重。
 - Agent 模式：先做确定性的词项 / 域名 / URL 过滤，再由 OpenAI 兼容模型**两轮决策**：制定筛选准则，再判断保留项及跨 URL 语义重复；索引验证不通过或调用失败则回退本地模式。
 - 结果页显示每一步数量、警告及 Agent 决策记录，支持 JSON / Markdown / Plain Text 格式复制；CLI 和 MCP 调用同一并发引擎。
@@ -87,6 +87,31 @@ CLI 输出 JSON。已禁用的源不会被搜索，即使传入 `--sources`。
 ```
 
 只接受 HTTPS 或本机 HTTP 接口；不支持在源 URL 中内嵌凭证。内置源不可删除，连接方式固定，但可以更改名称、说明、单源结果上限（1–50）和启用状态。自定义源可以修改和删除。
+
+### 内置 HTTP 搜索源
+
+新装环境和旧 SQLite 数据库都会列出 Keenable、Exa、Tavily 和 Brave Search；这四个来源**默认关闭**，在「搜索源蓝图」连接聚合节点后参与并发搜索。连接地址和适配器固定，节点可编辑名称、说明和结果上限，缺少凭据时该来源显示运行警告，不影响其他来源。密钥只从服务端环境变量读取，不写入数据库，也不通过网页填写。
+
+| 来源 | 服务端环境变量 | 说明 |
+| --- | --- | --- |
+| [Keenable](https://docs.keenable.ai/api-reference/search) | 可选 `KEENABLE_API_KEY` | 无密钥走免费限频 `/v1/search/public`；有密钥走正式接口 |
+| [Exa](https://exa.ai/docs/reference/search) | `EXA_API_KEY` | POST 搜索并读取 highlights |
+| [Tavily](https://docs.tavily.com/documentation/api-reference/endpoint/search) | `TAVILY_API_KEY` | POST 基础搜索 |
+| [Brave](https://api-dashboard.search.brave.com/documentation/services/web-search) | `BRAVE_API_KEY` | GET Web Search，单次最多 20 条 |
+
+这些第三方 API 可能计费或限流；需自行开通服务、遵循其条款并提供凭据。所有内置来源仍受 8 秒请求超时和 2 MiB 响应上限约束；供应商认证请求不会跟随 HTTP 重定向。运行日志不记录请求 URL 或密钥。
+
+### Docker 部署
+
+需要 Docker Engine 与 Compose 插件：
+
+```bash
+# 在 shell 环境里提供所需密钥（也可放在不提交到 Git 的 .env 文件中）
+docker compose up --build -d
+docker compose logs -f search-hub
+```
+
+默认只向宿主机 `127.0.0.1:8080` 开放（无内置登录认证，不建议直接公开到公网）；如需更改宿主机端口可设置 `SEARCH_HUB_PORT`；如需在受信任的反向代理后访问，可设置 `SEARCH_HUB_HOST_BIND`。镜像分阶段构建 React 静态文件与 Rust 后端，运行时只含二进制、静态资源和 CA 证书，以非 root 用户运行；SQLite 位于命名卷 `search-hub-data`，重建容器不丢配置和运行历史。备份前停止容器并备份该卷，避免复制未完成的 SQLite 写入。Compose 不预设 CLI/MCP 命令白名单；要启用外部程序需自行安全地挂载可执行文件并设置 `SEARCH_HUB_ALLOWED_COMMANDS`。
 
 ### CLI / MCP 作为搜索源
 
