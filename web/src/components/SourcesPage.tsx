@@ -227,7 +227,13 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
       else {
         const { id } = await onAdd(input)
         if (draftPosition) {
-          const next = { positions: { ...layout.positions, [id]: draftPosition } }
+          const existing = Object.fromEntries(
+            sources.map((source, index) => [
+              source.id,
+              layout.positions[source.id] ?? { x: 355, y: 42 + index * 128 },
+            ]),
+          )
+          const next = { positions: { ...existing, [id]: draftPosition } }
           setLayout(next)
           await persist(next)
         }
