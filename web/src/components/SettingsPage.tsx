@@ -93,7 +93,8 @@ export default function SettingsPage({
           <div className="config-form">
             <label>
               排除关键词 <span>逗号或换行分隔</span>
-              <Input
+              <textarea
+                rows={3}
                 value={termsText}
                 onChange={(event) => setTermsText(event.target.value)}
                 placeholder="广告, 招聘, sponsored"

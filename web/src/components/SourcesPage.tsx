@@ -127,7 +127,7 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
         description: active.description,
         max_results: active.max_results,
       })
-  }, [active])
+  }, [selected])
   const nodes: Node<GraphData>[] = [
     {
       id: 'dispatch',
@@ -202,7 +202,10 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
   useEffect(() => {
     setGraphEdges(edges)
   }, [sources])
-  function begin(kind: Source['kind'], position: Coordinates | null = null) {
+  function begin(
+    kind: Source['kind'],
+    position: Coordinates = { x: 355, y: 42 + sources.length * 128 },
+  ) {
     setSelected(null)
     setDraft({ ...defaults, kind })
     setDraftPosition(position)
@@ -334,9 +337,13 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
                 setSelected(null)
                 setDraftPosition(null)
               }}
-              onNodeDragStop={(_, node) => {
-                if (node.id === 'dispatch' || node.id === 'aggregate') return
-                const next = { positions: { ...layout.positions, [node.id]: node.position } }
+              onNodeDragStop={(_, node, draggedNodes) => {
+                const positions = { ...layout.positions }
+                for (const moved of draggedNodes?.length ? draggedNodes : [node]) {
+                  if (moved.id !== 'dispatch' && moved.id !== 'aggregate')
+                    positions[moved.id] = moved.position
+                }
+                const next = { positions }
                 setLayout(next)
                 void persist(next)
               }}
@@ -370,7 +377,7 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
               <X size={16} />
             </button>
           </div>
-          {active || (selected === null && (draftPosition !== null || draft.name === '')) ? (
+          {active || draftPosition !== null ? (
             <>
               <div className="inspector-intro">
                 <span className="eyebrow">{active ? 'SOURCE / EDIT' : 'SOURCE / CREATE'}</span>
