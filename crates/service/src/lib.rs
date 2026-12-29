@@ -281,6 +281,28 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[tokio::test]
+    async fn rejects_redirects_to_unapproved_http_hosts() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/search", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0u8; 1024];
+            assert!(socket.read(&mut buffer).await.unwrap() > 0);
+            socket.write_all(b"HTTP/1.1 302 Found\r\nLocation: http://example.org/search\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+        });
+        let hub = SearchHub::new(Store::open(std::path::Path::new(":memory:")).unwrap()).unwrap();
+        let error = hub
+            .client
+            .get(endpoint)
+            .send()
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("redirect"));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn accepts_two_hundred_chinese_characters() {
         let store = Store::open(std::path::Path::new(":memory:")).unwrap();
         let hub = SearchHub::new(store.clone()).unwrap();
