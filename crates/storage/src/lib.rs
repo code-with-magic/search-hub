@@ -354,10 +354,10 @@ fn source_description(kind: &str) -> &'static str {
 }
 
 fn validate_metadata(input: &SourceInput) -> Result<(), String> {
-    if input.name.trim().is_empty() || input.name.len() > 60 {
+    if input.name.trim().is_empty() || input.name.chars().count() > 60 {
         return Err("Source name must contain 1–60 characters".into());
     }
-    if input.description.len() > 200 || !(1..=50).contains(&input.max_results) {
+    if input.description.chars().count() > 200 || !(1..=50).contains(&input.max_results) {
         return Err(
             "Description must be under 200 characters and result limit must be 1–50".into(),
         );
@@ -510,6 +510,22 @@ mod tests {
         assert_eq!(runs[0].id, "run-31");
         assert!(store.run("run-00").unwrap().is_none());
         assert!(store.run("run-31").unwrap().is_some());
+    }
+
+    #[test]
+    fn accepts_chinese_source_metadata_within_character_limits() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let input = SourceInput {
+            name: "中".repeat(60),
+            description: "文".repeat(200),
+            kind: "http".into(),
+            endpoint: "https://example.org/search".into(),
+            command: String::new(),
+            args: vec![],
+            tool: String::new(),
+            max_results: 15,
+        };
+        assert!(store.add_source(&input).is_ok());
     }
 
     #[test]
