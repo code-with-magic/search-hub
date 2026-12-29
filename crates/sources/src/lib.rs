@@ -40,23 +40,29 @@ pub async fn fetch(
         }
         _ => return Err("unknown source".into()),
     };
-    let value: Value = client
+    let mut response = client
         .get(endpoint)
         .query(&args)
         .send()
         .await
         .map_err(|e| e.to_string())?
         .error_for_status()
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
         .map_err(|e| e.to_string())?;
-    Ok(match source.id.as_str() {
-        "wikipedia" => wikipedia::parse(&value, &source.id),
-        "openlibrary" => openlibrary::parse(&value, &source.id),
-        "hackernews" => hackernews::parse(&value, &source.id),
+    const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+            return Err("source response exceeds 2 MiB".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let value: Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
+    match source.id.as_str() {
+        "wikipedia" => Ok(wikipedia::parse(&value, &source.id)),
+        "openlibrary" => Ok(openlibrary::parse(&value, &source.id)),
+        "hackernews" => Ok(hackernews::parse(&value, &source.id)),
         _ => custom::parse(&value, &source.id),
-    })
+    }
 }
 
 fn strip_tags(input: &str) -> String {
@@ -82,10 +88,22 @@ mod tests {
         assert_eq!(strip_tags("Hello <span>world</span>"), "Hello world");
     }
     #[test]
+    fn rejects_custom_response_without_results() {
+        assert!(
+            custom::parse(&serde_json::json!({"error": "not found"}), "custom-1")
+                .unwrap_err()
+                .contains("results array")
+        );
+    }
+
+    #[test]
     fn parses_custom_json() {
         let data = serde_json::json!({"results": [{"title":"One", "url":"https://example.org/a", "content":"A <b>result</b>"}, {"title":"Bad", "url":"javascript:alert(1)"}]});
         let hits = custom::parse(&data, "custom-1");
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].snippet, "A result");
+        assert_eq!(hits.unwrap().len(), 1);
+        assert_eq!(
+            custom::parse(&data, "custom-1").unwrap()[0].snippet,
+            "A result"
+        );
     }
 }

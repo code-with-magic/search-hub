@@ -23,6 +23,15 @@ impl SearchHub {
     pub fn new(store: Store) -> Result<Self, String> {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(8))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 10
+                    || !search_hub_storage::valid_endpoint(attempt.url().as_str())
+                {
+                    attempt.error("source redirect rejected")
+                } else {
+                    attempt.follow()
+                }
+            }))
             .user_agent("SearchHub/0.1 (multi-source search)")
             .build()
             .map_err(|e| e.to_string())?;
@@ -86,7 +95,7 @@ impl SearchHub {
             .map_err(|e| e.to_string())?
             .as_millis() as u64;
         let query = params.q.trim();
-        if query.is_empty() || query.len() > 200 {
+        if query.is_empty() || query.chars().count() > 200 {
             return Err("query must contain 1–200 characters".into());
         }
         let selected: Option<HashSet<String>> = params
@@ -270,6 +279,25 @@ impl SearchHub {
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn accepts_two_hundred_chinese_characters() {
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let hub = SearchHub::new(store.clone()).unwrap();
+        for source in store.sources().unwrap() {
+            store.toggle_source(&source.id, false).unwrap();
+        }
+        let response = hub
+            .search(SearchParams {
+                q: "中".repeat(200),
+                sources: None,
+                limit: None,
+                mode: None,
+            })
+            .await
+            .unwrap();
+        assert!(response.results.is_empty());
+    }
 
     #[tokio::test]
     async fn records_source_latency_and_persists_run() {
