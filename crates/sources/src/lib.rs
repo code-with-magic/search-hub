@@ -103,7 +103,7 @@ async fn fetch_provider(
             .json(&serde_json::json!({"query": query, "numResults": limit, "contents": {"highlights": true}})),
         "tavily" => client.post("https://api.tavily.com/search")
             .bearer_auth(key("TAVILY_API_KEY")?)
-            .json(&serde_json::json!({"query": query, "max_results": limit, "search_depth": "basic"})),
+            .json(&serde_json::json!({"query": query, "max_results": limit.min(20), "search_depth": "basic"})),
         "brave" => client.get("https://api.search.brave.com/res/v1/web/search")
             .header("X-Subscription-Token", key("BRAVE_API_KEY")?)
             .query(&[("q", query), ("count", &limit.min(20).to_string())]),
