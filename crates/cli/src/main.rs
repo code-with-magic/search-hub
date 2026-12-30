@@ -121,7 +121,8 @@ async fn main() -> io::Result<()> {
                 .await
                 .map_err(io::Error::other)?;
             if !quiet {
-                eprintln!(
+                let _ = writeln!(
+                    io::stderr().lock(),
                     "已完成：{} 条结果，耗时 {} 毫秒",
                     response.results.len(),
                     response.trace.total_ms
