@@ -86,7 +86,7 @@ CLI 输出 JSON。已禁用的源不会被搜索，即使传入 `--sources`。
 {"results": [{"title": "Example", "url": "https://example.org/article", "content": "Preview"}]}
 ```
 
-只接受 HTTPS 或本机 HTTP 接口；不支持在源 URL 中内嵌凭证。内置源不可删除，连接方式固定，但可以更改名称、说明、单源结果上限（1–50）和启用状态。自定义源可以修改和删除。
+只接受 HTTPS 或本机 HTTP 接口；不支持在源 URL 中内嵌凭证。新建自定义来源默认停用，可在保存前输入测试查询查看解析后的示例标题，保存后再运行一次测试记录最近测试状态与耗时，确认可用后单独启用；测试请求可能触发第三方计费。更改配置会清除旧测试状态；启用状态不等同于测试通过。内置源不可删除，连接方式固定，但可以更改名称、说明、单源结果上限（1–50）和启用状态。自定义源可以修改和删除。
 
 ### 内置 HTTP 搜索源
 
@@ -152,6 +152,10 @@ SEARCH_HUB_ALLOWED_COMMANDS=/opt/search/bin/my-cli,/opt/search/bin/my-mcp cargo 
 每次搜索返回 `trace`（本次运行 ID、总耗时及逐来源/排序/本地筛选/Agent/输出的起始时间与耗时）。「运行日志」页面可查看最近 30 次运行记录及结果，记录仅存于本机 SQLite；超出 30 次自动清理。Agent 失败会记录回退原因，其他来源失败不会中断并发检索。未记录因参数校验失败而未开始的请求。
 
 ## 接口
+
+`GET /api/search` 保持一次返回完整 JSON；`GET /api/search/stream` 使用相同查询参数，逐行发送 NDJSON：每个来源完成时发送 `progress`（临时本地筛选结果、已完成数和警告），全部完成并完成可选 Agent 后发送 `complete`（与普通接口相同的最终响应），失败发送 `error`。临时结果可能在后续跨源去重或 Agent 判断后变化；仅最终结果写入运行日志。
+
+`POST /api/sources/test` 接受 `{ "q": "rust", "source": { ...来源配置... } }`，仅测试草稿不保存状态；`POST /api/sources/{id}/test` 接受 `{ "q": "rust" }`，可测试已保存但未启用的来源，最近测试结果由 `GET /api/sources/tests` 返回。CLI/MCP 测试仍需可执行文件在服务端白名单中。
 
 - `GET /api/search?q=...&sources=wikipedia,hackernews&limit=20&mode=local|ai`（包含运行 trace）
 - `GET /api/runs?limit=20`、`GET /api/runs/{id}`（最近 30 次搜索的摘要与完整回溯）

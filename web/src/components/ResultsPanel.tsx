@@ -12,7 +12,7 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react'
-import type { FilterConfig, Hit, OutputFormat, SearchData, Source } from '../types'
+import type { FilterConfig, Hit, OutputFormat, SearchData, SearchProgress, Source } from '../types'
 import RunTimeline from './RunTimeline'
 
 const formatLabel: Record<OutputFormat, string> = {
@@ -61,6 +61,8 @@ function ResultCard({ hit, source }: { hit: Hit; source?: Source }) {
 
 type Props = {
   result: SearchData | null
+  progress: SearchProgress | null
+  searchSourceNames: string[]
   sources: Source[]
   filter: FilterConfig
   query: string
@@ -70,6 +72,8 @@ type Props = {
 
 export default function ResultsPanel({
   result,
+  progress,
+  searchSourceNames,
   sources,
   filter,
   query,
@@ -81,6 +85,11 @@ export default function ResultsPanel({
   const [copied, setCopied] = useState(false)
   useEffect(() => setSource('all'), [result])
   const visible = result?.results.filter((hit) => source === 'all' || hit.source === source) || []
+  const preview = !result && loading ? progress?.results || [] : []
+  const loadingLabel =
+    searchSourceNames.length === 1
+      ? `正在搜索 ${searchSourceNames[0]}...`
+      : `正在搜索 ${searchSourceNames.length} 个来源...`
   const sourceCounts = sources
     .map((item) => ({
       ...item,
@@ -101,8 +110,12 @@ export default function ResultsPanel({
         <div className="result-heading">
           <div>
             <div className="section-eyebrow">SEARCH RESULTS</div>
-            <h2>{loading ? '正在搜索全部来源...' : `${result?.results.length ?? 0} 条结果`}</h2>
-            <p>{loading ? '各搜索源同时运行，请稍候。' : `关于「${query}」的筛选结果`}</p>
+            <h2>{loading && !result ? loadingLabel : `${result?.results.length ?? 0} 条结果`}</h2>
+            <p>
+              {loading && !result
+                ? `${progress?.completed || 0}/${progress?.total || searchSourceNames.length} 个来源已完成 · 当前为临时结果，最终筛选仍在进行`
+                : `关于「${query}」的筛选结果`}
+            </p>
           </div>
           {result && (
             <span className="result-mode">
@@ -131,10 +144,29 @@ export default function ResultsPanel({
             ))}
           </div>
         )}
-        {loading ? (
-          <div className="loading-results">
-            <LoaderCircle size={25} className="spin" />
-            <span>正在并发检索与去重...</span>
+        {loading && !result ? (
+          <div aria-live="polite">
+            {preview.length ? (
+              <div className="result-list">
+                {preview.map((hit, index) => (
+                  <ResultCard
+                    hit={hit}
+                    source={sources.find((item) => item.id === hit.source)}
+                    key={`${hit.url}-${index}`}
+                  />
+                ))}
+              </div>
+            ) : null}
+            <div className="loading-results" aria-label="其他来源仍在检索">
+              <LoaderCircle size={18} className="spin" />
+              <span>
+                {progress
+                  ? progress.completed === progress.total
+                    ? '来源已完成，正在进行最终筛选…'
+                    : '其他来源仍在检索，结果可能变化…'
+                  : '正在并发检索与去重...'}
+              </span>
+            </div>
           </div>
         ) : result && visible.length ? (
           <div className="result-list">
@@ -173,7 +205,7 @@ export default function ResultsPanel({
             <>
               <div className="insight-stat">
                 <strong>{result.stats.fetched}</strong>
-                <span>来自多个来源的原始结果</span>
+                <span>原始结果</span>
               </div>
               <div className="stat-bar">
                 <span

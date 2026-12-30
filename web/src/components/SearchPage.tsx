@@ -13,7 +13,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { Button } from './ui/button'
-import type { FilterConfig, Mode, ModelConfig, SearchData, Source } from '../types'
+import type { FilterConfig, Mode, ModelConfig, SearchData, SearchProgress, Source } from '../types'
 import ResultsPanel from './ResultsPanel'
 
 type Props = {
@@ -28,6 +28,8 @@ type Props = {
   modelReady: boolean
   filter: FilterConfig
   result: SearchData | null
+  progress: SearchProgress | null
+  searchSourceNames: string[]
   searchedQuery: string
   loading: boolean
   error: string
@@ -50,6 +52,8 @@ export default function SearchPage(props: Props) {
     modelReady,
     filter,
     result,
+    progress,
+    searchSourceNames,
     searchedQuery,
     loading,
     error,
@@ -114,7 +118,7 @@ export default function SearchPage(props: Props) {
           )}
           <p>
             {hasRun
-              ? `关于「${searchedQuery}」的多源搜索结果`
+              ? `关于「${searchedQuery}」的搜索结果`
               : '汇集不同来源的线索，把重复的留在身后。你只管提问，剩下的交给 Search Hub。'}
           </p>
         </div>
@@ -263,6 +267,8 @@ export default function SearchPage(props: Props) {
         ) : (
           <ResultsPanel
             result={result}
+            progress={progress}
+            searchSourceNames={searchSourceNames}
             sources={sources}
             loading={loading}
             filter={filter}

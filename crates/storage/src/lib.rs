@@ -1,7 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use search_hub_core::{
-    ModelConfig, SearchResponse, Source, SourceInput, WorkflowLayout, filter::FilterConfig,
-    trace::RunSummary,
+    ModelConfig, SearchResponse, Source, SourceInput, SourceTestStatus, WorkflowLayout,
+    filter::FilterConfig, trace::RunSummary,
 };
 use std::{
     path::Path,
@@ -20,6 +20,8 @@ impl Store {
         let db = Connection::open(path).map_err(|e| e.to_string())?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS sources (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL, enabled INTEGER NOT NULL, endpoint TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'http', command TEXT NOT NULL DEFAULT '', args TEXT NOT NULL DEFAULT '[]', tool TEXT NOT NULL DEFAULT 'search', max_results INTEGER NOT NULL DEFAULT 15); CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);").map_err(|e| e.to_string())?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS search_runs (id TEXT PRIMARY KEY, started_at_ms INTEGER NOT NULL, query TEXT NOT NULL, mode TEXT NOT NULL, total_ms INTEGER NOT NULL, results INTEGER NOT NULL, response TEXT NOT NULL); CREATE INDEX IF NOT EXISTS search_runs_recent ON search_runs(started_at_ms DESC);") .map_err(|e| e.to_string())?;
+        db.execute_batch("CREATE TABLE IF NOT EXISTS source_tests (source_id TEXT PRIMARY KEY, status TEXT NOT NULL);")
+            .map_err(|e| e.to_string())?;
         let columns: std::collections::HashSet<String> = db
             .prepare("PRAGMA table_info(sources)")
             .map_err(|e| e.to_string())?
@@ -125,6 +127,33 @@ impl Store {
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())
+    }
+
+    pub fn source_tests(
+        &self,
+    ) -> Result<std::collections::HashMap<String, SourceTestStatus>, String> {
+        let db = self.0.lock().map_err(|e| e.to_string())?;
+        let mut stmt = db
+            .prepare("SELECT source_id, status FROM source_tests")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        rows.map(|row| {
+            let (id, value) = row.map_err(|e| e.to_string())?;
+            Ok((id, serde_json::from_str(&value).map_err(|e| e.to_string())?))
+        })
+        .collect()
+    }
+
+    pub fn save_source_test(&self, id: &str, status: &SourceTestStatus) -> Result<(), String> {
+        let value = serde_json::to_string(status).map_err(|e| e.to_string())?;
+        let db = self.0.lock().map_err(|e| e.to_string())?;
+        db.execute("INSERT INTO source_tests (source_id,status) VALUES (?1,?2) ON CONFLICT(source_id) DO UPDATE SET status=excluded.status", params![id, value])
+            .map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     pub fn save_run(&self, response: &SearchResponse) -> Result<(), String> {
@@ -244,7 +273,7 @@ impl Store {
             &input.tool
         };
         self.0.lock().map_err(|e| e.to_string())?.execute(
-            "INSERT INTO sources (id,name,description,enabled,endpoint,kind,command,args,tool,max_results) VALUES (?1,?2,?3,1,?4,?5,?6,?7,?8,?9)",
+            "INSERT INTO sources (id,name,description,enabled,endpoint,kind,command,args,tool,max_results) VALUES (?1,?2,?3,0,?4,?5,?6,?7,?8,?9)",
             params![id, name, description, input.endpoint, input.kind, input.command, args, tool, input.max_results],
         ).map_err(|e| e.to_string())?;
         Ok(id)
@@ -266,10 +295,15 @@ impl Store {
             } else {
                 &input.tool
             };
-            db.execute(
+            let changed = db.execute(
                 "UPDATE sources SET name=?1, description=?2, endpoint=?3, kind=?4, command=?5, args=?6, tool=?7, max_results=?8 WHERE id=?9 AND id LIKE 'custom-%'",
                 params![input.name.trim(), description, input.endpoint, input.kind, input.command, args, tool, input.max_results, id],
-            ).map(|changed| changed > 0).map_err(|e| e.to_string())
+            ).map_err(|e| e.to_string())? > 0;
+            if changed {
+                db.execute("DELETE FROM source_tests WHERE source_id=?1", [id])
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(changed)
         } else if [
             "wikipedia",
             "openlibrary",
@@ -282,17 +316,23 @@ impl Store {
         .contains(&id)
         {
             // The built-in adapter is fixed; only its display settings and result cap can change.
-            db.execute(
-                "UPDATE sources SET name=?1, description=?2, max_results=?3 WHERE id=?4",
-                params![
-                    input.name.trim(),
-                    input.description.trim(),
-                    input.max_results,
-                    id
-                ],
-            )
-            .map(|changed| changed > 0)
-            .map_err(|e| e.to_string())
+            let changed = db
+                .execute(
+                    "UPDATE sources SET name=?1, description=?2, max_results=?3 WHERE id=?4",
+                    params![
+                        input.name.trim(),
+                        input.description.trim(),
+                        input.max_results,
+                        id
+                    ],
+                )
+                .map_err(|e| e.to_string())?
+                > 0;
+            if changed {
+                db.execute("DELETE FROM source_tests WHERE source_id=?1", [id])
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(changed)
         } else {
             Ok(false)
         }
@@ -333,15 +373,19 @@ impl Store {
     }
 
     pub fn delete_source(&self, id: &str) -> Result<bool, String> {
-        self.0
-            .lock()
-            .map_err(|e| e.to_string())?
+        let db = self.0.lock().map_err(|e| e.to_string())?;
+        let changed = db
             .execute(
                 "DELETE FROM sources WHERE id=?1 AND id LIKE 'custom-%'",
                 [id],
             )
-            .map(|changed| changed > 0)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?
+            > 0;
+        if changed {
+            db.execute("DELETE FROM source_tests WHERE source_id=?1", [id])
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(changed)
     }
 
     pub fn toggle_source(&self, id: &str, enabled: bool) -> Result<bool, String> {
@@ -399,10 +443,13 @@ fn validate_metadata(input: &SourceInput) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_source_input(input: &SourceInput) -> Result<(), String> {
+pub fn validate_source_input(input: &SourceInput) -> Result<(), String> {
     validate_metadata(input)?;
     match input.kind.as_str() {
         "http" if input.endpoint.len() <= 500 && valid_endpoint(&input.endpoint) => (),
+        "http" => {
+            return Err("请使用 HTTPS 地址。只有 localhost 或 127.0.0.1 可使用 HTTP。".into());
+        }
         "cli" | "mcp" => {
             if !command_allowed(&input.command) {
                 return Err("Executable is not allowlisted by SEARCH_HUB_ALLOWED_COMMANDS".into());
@@ -634,7 +681,15 @@ mod tests {
                 max_results: 15,
             })
             .unwrap();
-        assert!(store.sources().unwrap().iter().any(|s| s.id == id));
+        assert!(
+            !store
+                .sources()
+                .unwrap()
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap()
+                .enabled
+        );
         assert!(store.toggle_source(&id, false).unwrap());
         assert!(
             !store

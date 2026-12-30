@@ -31,6 +31,16 @@ pub struct Source {
     pub max_results: usize,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SourceTestStatus {
+    pub ok: bool,
+    pub tested_at_ms: u64,
+    pub duration_ms: u64,
+    pub count: usize,
+    pub examples: Vec<String>,
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct SourceInput {
     pub name: String,
