@@ -10,4 +10,5 @@ edition = "2024"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
+# Only reqwest disables defaults: its default native TLS would duplicate Rustls in the container.
 reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
