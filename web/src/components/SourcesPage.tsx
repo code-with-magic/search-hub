@@ -616,6 +616,7 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove, onDirtyChange
                         onKeyDown={(event) => {
                           if (event.key === 'Enter') {
                             event.preventDefault()
+                            if (event.nativeEvent.isComposing) return
                             if (!testing && !saving && testQuery.trim() && !(active && dirty))
                               void test()
                           }
