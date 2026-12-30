@@ -115,6 +115,22 @@ docker compose logs -f search-hub
 
 默认只向宿主机 `127.0.0.1:8080` 开放（无内置登录认证，不建议直接公开到公网）；如需更改宿主机端口可设置 `SEARCH_HUB_PORT`；如需在受信任的反向代理后访问，可设置 `SEARCH_HUB_HOST_BIND`。镜像分阶段构建 React 静态文件与 Rust 后端，运行时只含二进制、静态资源和 CA 证书，以非 root 用户运行；SQLite 位于命名卷 `search-hub-data`，重建容器不丢配置和运行历史。备份前停止容器并备份该卷，避免复制未完成的 SQLite 写入。Compose 不预设 CLI/MCP 命令白名单；要启用外部程序需自行安全地挂载可执行文件并设置 `SEARCH_HUB_ALLOWED_COMMANDS`。
 
+### GHCR 镜像
+
+GitHub Actions 会在 PR 上验证 Docker 构建，**不会从 PR 发布镜像**。合并到 `main` 后，工作流使用仓库内置 `GITHUB_TOKEN` 发布 `ghcr.io/code-with-magic/search-hub:latest` 和 `sha-<短提交号>`；推送 `v*` Git 标签时发布同名版本标签（例如 `v1.0.0`）。目前使用 GitHub 托管的 x86_64 runner，发布镜像仅面向 `linux/amd64`。首次发布后，GHCR 包可能默认是私有的：需要公开拉取时，在仓库的 Packages 设置里将包设为 Public；私有包需先以有权限的 GitHub 凭据登录 GHCR。
+
+拉取已发布的镜像（需先等 `main` 或版本标签触发发布），可以使用：
+
+```bash
+docker pull ghcr.io/code-with-magic/search-hub:latest
+docker run -d --name search-hub -p 127.0.0.1:8080:8080 \
+  -v search-hub-data:/app/data \
+  --env-file .env \
+  ghcr.io/code-with-magic/search-hub:latest
+```
+
+`.env` 中只放需要的服务端密钥；不要提交到 Git。也可不使用 `--env-file`，在不需要第三方密钥时直接启动。镜像仍将 SQLite 写入 `/app/data`，因此必须保留数据卷；避免将无认证的服务直接暴露到公网。
+
 ### CLI / MCP 作为搜索源
 
 搜索源页可以选择 HTTP、CLI 或 MCP 类型。外部进程只能运行**服务端显式允许的绝对路径**；启动服务时设置逗号分隔的白名单，例如：
