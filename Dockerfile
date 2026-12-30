@@ -9,7 +9,7 @@ FROM rust:1.100-bookworm AS backend
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ ./crates/
-RUN cargo build --release --locked -p search-hub
+RUN cargo build --profile docker-release --locked -p search-hub
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
@@ -18,7 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && useradd --system --uid 10001 --gid searchhub --home-dir /app searchhub \
     && mkdir -p /app/data && chown searchhub:searchhub /app/data
 WORKDIR /app
-COPY --from=backend /build/target/release/search-hub /usr/local/bin/search-hub
+COPY --from=backend /build/target/docker-release/search-hub /usr/local/bin/search-hub
 COPY --from=frontend /build/web/dist ./web/dist
 USER searchhub
 ENV SEARCH_HUB_DB=/app/data/search-hub.sqlite

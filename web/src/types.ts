@@ -80,6 +80,23 @@ export type SearchData = {
   }
 }
 
+export type SourceTestStatus = {
+  ok: boolean
+  tested_at_ms: number
+  duration_ms: number
+  count: number
+  examples: string[]
+  error: string | null
+}
+
+export type SearchProgress = {
+  completed: number
+  total: number
+  source_id: string
+  results: Hit[]
+  warnings: string[]
+}
+
 export type Page = 'search' | 'sources' | 'settings' | 'integrations' | 'runs'
 export type Mode = 'local' | 'ai'
 export type OutputFormat = 'json' | 'markdown' | 'text'

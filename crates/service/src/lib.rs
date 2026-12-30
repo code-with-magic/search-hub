@@ -1,8 +1,9 @@
 mod ai;
 
-use futures::future::join_all;
+use futures::{StreamExt, stream::FuturesUnordered};
 use search_hub_core::{
-    ModelConfig, SearchParams, SearchResponse, Source, SourceInput, WorkflowLayout,
+    Hit, ModelConfig, SearchParams, SearchResponse, Source, SourceInput, SourceTestStatus,
+    WorkflowLayout,
     filter::{self, FilterConfig},
     rank,
     trace::{RunTrace, TraceEvent},
@@ -100,7 +101,105 @@ impl SearchHub {
         self.store.save_model(config)
     }
 
+    pub fn source_tests(
+        &self,
+    ) -> Result<std::collections::HashMap<String, SourceTestStatus>, String> {
+        self.store.source_tests()
+    }
+
+    pub async fn test_source(&self, id: &str, query: &str) -> Result<SourceTestStatus, String> {
+        let source = self
+            .sources()?
+            .into_iter()
+            .find(|source| source.id == id)
+            .ok_or("unknown source")?;
+        let status = self.run_source_test(&source, query).await?;
+        self.store.save_source_test(id, &status)?;
+        Ok(status)
+    }
+
+    pub async fn test_draft(
+        &self,
+        input: &SourceInput,
+        query: &str,
+    ) -> Result<SourceTestStatus, String> {
+        search_hub_storage::validate_source_input(input)?;
+        let source = Source {
+            id: "custom-preview".into(),
+            name: input.name.clone(),
+            description: input.description.clone(),
+            enabled: false,
+            endpoint: input.endpoint.clone(),
+            kind: input.kind.clone(),
+            command: input.command.clone(),
+            args: input.args.clone(),
+            tool: input.tool.clone(),
+            max_results: input.max_results,
+        };
+        self.run_source_test(&source, query).await
+    }
+
+    async fn run_source_test(
+        &self,
+        source: &Source,
+        query: &str,
+    ) -> Result<SourceTestStatus, String> {
+        let query = query.trim();
+        if query.is_empty() || query.chars().count() > 200 {
+            return Err("test query must contain 1–200 characters".into());
+        }
+        let started = Instant::now();
+        let result = match source.kind.as_str() {
+            "cli" | "mcp" => search_hub_connectors::fetch(source, query).await,
+            "http" => {
+                let client =
+                    if matches!(source.id.as_str(), "keenable" | "exa" | "tavily" | "brave") {
+                        &self.provider_client
+                    } else {
+                        &self.client
+                    };
+                search_hub_sources::fetch(client, source, query).await
+            }
+            _ => Err("unknown source type".into()),
+        };
+        let (ok, count, examples, error) = match result {
+            Ok(mut hits) => {
+                hits.truncate(source.max_results);
+                let examples = hits
+                    .iter()
+                    .take(3)
+                    .map(|hit| hit.title.chars().take(120).collect())
+                    .collect();
+                (true, hits.len(), examples, None)
+            }
+            Err(error) => (false, 0, Vec::new(), Some(error)),
+        };
+        let tested_at_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_millis() as u64;
+        Ok(SourceTestStatus {
+            ok,
+            tested_at_ms,
+            duration_ms: started.elapsed().as_millis() as u64,
+            count,
+            examples,
+            error,
+        })
+    }
+
     pub async fn search(&self, params: SearchParams) -> Result<SearchResponse, String> {
+        self.search_with_progress(params, |_, _, _, _, _| {}).await
+    }
+
+    pub async fn search_with_progress<F>(
+        &self,
+        params: SearchParams,
+        mut progress: F,
+    ) -> Result<SearchResponse, String>
+    where
+        F: FnMut(usize, usize, &str, Vec<Hit>, &[String]),
+    {
         let started = Instant::now();
         let started_at_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -120,29 +219,41 @@ impl SearchHub {
                 source.enabled && selected.as_ref().is_none_or(|ids| ids.contains(&source.id))
             })
             .collect();
-        let responses = join_all(sources.iter().map(|source| async {
-            let fetch_started = Instant::now();
-            let offset = started.elapsed().as_millis() as u64;
-            let response = match source.kind.as_str() {
-                "cli" | "mcp" => search_hub_connectors::fetch(source, query).await,
-                "http" => {
-                    let client =
-                        if matches!(source.id.as_str(), "keenable" | "exa" | "tavily" | "brave") {
+        let config = self.filter_config()?;
+        let pending = sources
+            .iter()
+            .map(|source| async move {
+                let fetch_started = Instant::now();
+                let offset = started.elapsed().as_millis() as u64;
+                let response = match source.kind.as_str() {
+                    "cli" | "mcp" => search_hub_connectors::fetch(source, query).await,
+                    "http" => {
+                        let client = if matches!(
+                            source.id.as_str(),
+                            "keenable" | "exa" | "tavily" | "brave"
+                        ) {
                             &self.provider_client
                         } else {
                             &self.client
                         };
-                    search_hub_sources::fetch(client, source, query).await
-                }
-                _ => Err("unknown source type".into()),
-            };
-            (response, offset, fetch_started.elapsed().as_millis() as u64)
-        }))
-        .await;
+                        search_hub_sources::fetch(client, source, query).await
+                    }
+                    _ => Err("unknown source type".into()),
+                };
+                (
+                    source,
+                    response,
+                    offset,
+                    fetch_started.elapsed().as_millis() as u64,
+                )
+            })
+            .collect::<FuturesUnordered<_>>();
+        let mut pending = pending;
         let mut events = Vec::new();
         let mut warnings = Vec::new();
         let mut hits = Vec::new();
-        for (source, (response, offset, elapsed)) in sources.iter().zip(responses) {
+        let total = sources.len();
+        while let Some((source, response, offset, elapsed)) = pending.next().await {
             let input = hits.len();
             let (status, message) = match response {
                 Ok(mut items) => {
@@ -165,11 +276,16 @@ impl SearchHub {
                 output: hits.len() - input,
                 message,
             });
+            let mut preview_hits = hits.clone();
+            preview_hits.sort_by(|a, b| a.source.cmp(&b.source));
+            let (mut preview, _) = filter::apply(rank(preview_hits, query), &config);
+            preview.truncate(params.limit.unwrap_or(20).clamp(1, 50));
+            progress(events.len(), total, &source.id, preview, &warnings);
         }
-        let config = self.filter_config()?;
         let rank_started = Instant::now();
         let offset = started.elapsed().as_millis() as u64;
         let fetched = hits.len();
+        hits.sort_by(|a, b| a.source.cmp(&b.source));
         let ranked = rank(hits, query);
         events.push(TraceEvent {
             step: "rank".into(),
@@ -342,6 +458,142 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn emits_fast_source_before_slow_source_and_finishes_with_full_trace() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/search", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let mut tasks = Vec::new();
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                tasks.push(tokio::spawn(async move {
+                    let mut buffer = [0u8; 2048];
+                    let size = socket.read(&mut buffer).await.unwrap();
+                    let slow = String::from_utf8_lossy(&buffer[..size]).contains("slow=1");
+                    if slow {
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                    }
+                    let title = "Shared guide";
+                    let body = format!(r#"{{"results":[{{"title":"{title}","url":"https://example.org/shared"}}]}}"#);
+                    socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+                }));
+            }
+            for task in tasks {
+                task.await.unwrap();
+            }
+        });
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        for source in store.sources().unwrap() {
+            store.toggle_source(&source.id, false).unwrap();
+        }
+        let add = |name: &str, endpoint: String| {
+            store
+                .add_source(&SourceInput {
+                    name: name.into(),
+                    kind: "http".into(),
+                    endpoint,
+                    command: String::new(),
+                    args: vec![],
+                    tool: String::new(),
+                    description: String::new(),
+                    max_results: 10,
+                })
+                .unwrap()
+        };
+        let slow = add("Slow", format!("{endpoint}?slow=1"));
+        let fast = add("Fast", endpoint);
+        store.toggle_source(&slow, true).unwrap();
+        store.toggle_source(&fast, true).unwrap();
+        let hub = SearchHub::new(store).unwrap();
+        let mut progress = Vec::new();
+        let result = hub
+            .search_with_progress(
+                SearchParams {
+                    q: "guide".into(),
+                    sources: None,
+                    limit: None,
+                    mode: None,
+                },
+                |completed, total, source_id, hits, _| {
+                    progress.push((completed, total, source_id.to_string(), hits));
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(progress.len(), 2);
+        assert_eq!((progress[0].0, progress[0].1), (1, 2));
+        assert_eq!(progress[0].2, fast);
+        assert_eq!(progress[0].3.len(), 1);
+        assert_eq!(progress[1].2, slow);
+        assert_eq!(result.results.len(), 1);
+        assert_eq!(result.results[0].source, slow.min(fast));
+        assert_eq!(
+            result
+                .trace
+                .events
+                .iter()
+                .filter(|e| e.step == "source")
+                .count(),
+            2
+        );
+        assert_eq!(hub.recent_runs(10).unwrap().len(), 1);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn tests_disabled_draft_and_saved_source_without_enabling_it() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/search", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buffer = [0u8; 2048];
+                assert!(socket.read(&mut buffer).await.unwrap() > 0);
+                let body = r#"{"results":[{"title":"Test hit","url":"https://example.org/one"}]}"#;
+                socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+            }
+        });
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let hub = SearchHub::new(store.clone()).unwrap();
+        let input = SourceInput {
+            name: "Local test".into(),
+            kind: "http".into(),
+            endpoint,
+            command: String::new(),
+            args: vec![],
+            tool: String::new(),
+            description: String::new(),
+            max_results: 5,
+        };
+        let draft = hub.test_draft(&input, "guide").await.unwrap();
+        assert!(draft.ok);
+        assert_eq!(draft.examples, vec!["Test hit"]);
+        assert!(hub.source_tests().unwrap().is_empty());
+        let id = hub.add_source(&input).unwrap();
+        assert!(
+            !hub.sources()
+                .unwrap()
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap()
+                .enabled
+        );
+        let saved = hub.test_source(&id, "guide").await.unwrap();
+        assert_eq!(saved.count, 1);
+        assert_eq!(hub.source_tests().unwrap()[&id].count, 1);
+        assert!(
+            !hub.sources()
+                .unwrap()
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap()
+                .enabled
+        );
+        assert!(hub.update_source(&id, &input).unwrap());
+        assert!(!hub.source_tests().unwrap().contains_key(&id));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn records_source_latency_and_persists_run() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}/search", listener.local_addr().unwrap());
@@ -370,6 +622,7 @@ mod tests {
                 max_results: 1,
             })
             .unwrap();
+        store.toggle_source(&id, true).unwrap();
         let hub = SearchHub::new(store).unwrap();
         let result = hub
             .search(SearchParams {

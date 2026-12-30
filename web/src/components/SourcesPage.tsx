@@ -17,7 +17,7 @@ import {
 import '@xyflow/react/dist/style.css'
 import { Code2, Globe2, Plus, ShieldCheck, Trash2, X } from 'lucide-react'
 import { jsonRequest, request } from '../api'
-import type { Source } from '../types'
+import type { Source, SourceTestStatus } from '../types'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Switch } from './ui/switch'
@@ -35,6 +35,7 @@ type Props = {
   onAdd: (input: SourceInput) => Promise<{ id: string }>
   onUpdate: (source: Source, input: SourceInput) => Promise<void>
   onRemove: (source: Source) => Promise<void>
+  onDirtyChange: (dirty: boolean) => void
 }
 type GraphData = {
   label: string
@@ -91,7 +92,7 @@ const defaults: SourceInput = {
   max_results: 15,
 }
 
-function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
+function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove, onDirtyChange }: Props) {
   const { screenToFlowPosition } = useReactFlow()
   const [graphNodes, setGraphNodes, onNodesChange] = useNodesState<Node<GraphData>>([])
   const [graphEdges, setGraphEdges, onEdgesChange] = useEdgesState<Edge>([])
@@ -99,6 +100,15 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
   const [loaded, setLoaded] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [draft, setDraft] = useState<SourceInput>(defaults)
+  const [baseline, setBaseline] = useState<SourceInput>(defaults)
+  const [notice, setNotice] = useState('')
+  const [testQuery, setTestQuery] = useState('')
+  const [testing, setTesting] = useState(false)
+  const [tests, setTests] = useState<Record<string, SourceTestStatus>>({})
+  const [draftTest, setDraftTest] = useState<{
+    signature: string
+    status: SourceTestStatus
+  } | null>(null)
   const [draftPosition, setDraftPosition] = useState<Coordinates | null>(null)
   const [allowed, setAllowed] = useState<string[]>([])
   const [error, setError] = useState('')
@@ -113,6 +123,11 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
       .then((value) => setAllowed(value.allowed))
       .catch(() => setAllowed([]))
   }, [])
+  useEffect(() => {
+    request<Record<string, SourceTestStatus>>('/api/sources/tests')
+      .then(setTests)
+      .catch((e) => setError((e as Error).message))
+  }, [sources])
   const persist = useCallback(async (next: Layout) => {
     try {
       await request('/api/workflow/layout', jsonRequest('PUT', next))
@@ -121,19 +136,53 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
     }
   }, [])
   const active = sources.find((source) => source.id === selected)
+  const testStatus = active
+    ? tests[active.id]
+    : draftTest?.signature === JSON.stringify(draft)
+      ? draftTest.status
+      : null
+  const dirty =
+    (Boolean(active) || draftPosition !== null) &&
+    JSON.stringify(draft) !== JSON.stringify(baseline)
   useEffect(() => {
-    if (active)
-      setDraft({
-        name: active.name,
-        kind: active.kind,
-        endpoint: active.endpoint,
-        command: active.command,
-        args: active.args,
-        tool: active.tool || 'search',
-        description: active.description,
-        max_results: active.max_results,
-      })
-  }, [selected])
+    onDirtyChange(dirty)
+    return () => onDirtyChange(false)
+  }, [dirty, onDirtyChange])
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
+  function discardDraft() {
+    return !dirty || window.confirm('当前来源有未保存的修改。确定丢弃并切换吗？')
+  }
+  function selectSource(id: string | null) {
+    if (id === selected && (id !== null || draftPosition === null)) return
+    if (!discardDraft()) return
+    const source = sources.find((item) => item.id === id)
+    const next: SourceInput = source
+      ? {
+          name: source.name,
+          kind: source.kind,
+          endpoint: source.endpoint,
+          command: source.command,
+          args: source.args,
+          tool: source.tool || 'search',
+          description: source.description,
+          max_results: source.max_results,
+        }
+      : defaults
+    setSelected(id)
+    setDraft(next)
+    setBaseline(next)
+    setDraftPosition(null)
+    setError('')
+    setNotice('')
+    setDraftTest(null)
+  }
   const graphSources = [...sources].sort(
     (a, b) =>
       Number(a.id.startsWith('custom-')) - Number(b.id.startsWith('custom-')) ||
@@ -218,8 +267,12 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
     setGraphEdges(edges)
   }, [sources])
   function begin(kind: Source['kind'], position: Coordinates = defaultPosition(sources.length)) {
+    if (!discardDraft()) return
     setSelected(null)
     setDraft({ ...defaults, kind })
+    setBaseline({ ...defaults, kind })
+    setNotice('')
+    setDraftTest(null)
     setDraftPosition(position)
     setError('')
   }
@@ -233,10 +286,19 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
     event.preventDefault()
     setSaving(true)
     setError('')
+    setNotice('')
     try {
       const input = { ...draft, args: draft.args.map((arg) => arg.trim()).filter(Boolean) }
-      if (active) await onUpdate(active, input)
-      else {
+      if (active) {
+        await onUpdate(active, input)
+        setBaseline(input)
+        setDraft(input)
+        setTests((current) => {
+          const next = { ...current }
+          delete next[active.id]
+          return next
+        })
+      } else {
         const { id } = await onAdd(input)
         if (draftPosition) {
           const next = { positions: { ...layout.positions, [id]: draftPosition } }
@@ -244,12 +306,37 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
           await persist(next)
         }
         setSelected(id)
+        setBaseline(input)
+        setDraft(input)
         setDraftPosition(null)
       }
+      setNotice(active ? '修改已保存。' : '来源已创建，默认未启用；请先测试再连接。')
     } catch (e) {
       setError((e as Error).message)
     } finally {
       setSaving(false)
+    }
+  }
+  async function test() {
+    setTesting(true)
+    setError('')
+    try {
+      const input = { ...draft, args: draft.args.map((arg) => arg.trim()).filter(Boolean) }
+      const status = active
+        ? await request<SourceTestStatus>(
+            `/api/sources/${active.id}/test`,
+            jsonRequest('POST', { q: testQuery }),
+          )
+        : await request<SourceTestStatus>(
+            '/api/sources/test',
+            jsonRequest('POST', { q: testQuery, source: input }),
+          )
+      if (active) setTests((current) => ({ ...current, [active.id]: status }))
+      else setDraftTest({ signature: JSON.stringify(draft), status })
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setTesting(false)
     }
   }
   async function toggle(source: Source) {
@@ -261,10 +348,15 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
     }
   }
   async function remove() {
-    if (!active) return
+    if (!active || !window.confirm(`确定删除「${active.name}」吗？此操作无法撤销。`)) return
     setError('')
     try {
       await onRemove(active)
+      setTests((current) => {
+        const next = { ...current }
+        delete next[active.id]
+        return next
+      })
       const next = { positions: { ...layout.positions } }
       delete next.positions[active.id]
       setLayout(next)
@@ -340,14 +432,11 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
               nodeTypes={nodeTypes}
               onNodeClick={(_, node) => {
                 if (node.id !== 'dispatch' && node.id !== 'aggregate') {
-                  setSelected(node.id)
-                  setDraftPosition(null)
-                  setError('')
+                  selectSource(node.id)
                 }
               }}
               onPaneClick={() => {
-                setSelected(null)
-                setDraftPosition(null)
+                selectSource(null)
               }}
               onNodeDragStop={(_, node, draggedNodes) => {
                 const positions = { ...layout.positions }
@@ -382,8 +471,7 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
             <button
               aria-label="关闭属性面板"
               onClick={() => {
-                setSelected(null)
-                setDraftPosition(null)
+                selectSource(null)
               }}
             >
               <X size={16} />
@@ -397,7 +485,7 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
                 <p>
                   {active?.id.startsWith('custom-') === false
                     ? '内置适配器连接固定；名称、说明和结果上限可编辑。'
-                    : '配置直接写入搜索服务，保存后立即可用。'}
+                    : '可先用测试查询确认解析结果；创建时默认停用。'}
                 </p>
               </div>
               {active && providerCredentials[active.id] && (
@@ -407,7 +495,7 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
               )}
               {active && (
                 <label className="inspector-toggle">
-                  <span>参与并发搜索</span>
+                  <span>参与并发搜索（立即生效，不保存草稿）</span>
                   <Switch checked={active.enabled} onCheckedChange={() => void toggle(active)} />
                 </label>
               )}
@@ -517,6 +605,57 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
                       }
                     />
                   </label>
+                  <div className="source-test">
+                    <label>
+                      测试查询（单独请求，可能产生供应商费用）
+                      <Input
+                        maxLength={200}
+                        placeholder="例如：rust programming"
+                        value={testQuery}
+                        onChange={(event) => setTestQuery(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault()
+                            if (event.nativeEvent.isComposing) return
+                            if (!testing && !saving && testQuery.trim() && !(active && dirty))
+                              void test()
+                          }
+                        }}
+                      />
+                    </label>
+                    <Button
+                      type="button"
+                      disabled={testing || saving || !testQuery.trim() || Boolean(active && dirty)}
+                      onClick={() => void test()}
+                    >
+                      {testing ? '测试中…' : '运行测试查询'}
+                    </Button>
+                    {active && dirty && (
+                      <small>当前显示的是已保存版本的测试状态；请先保存修改，再测试新配置。</small>
+                    )}
+                    <div
+                      className={`source-test-status ${testStatus?.ok ? 'ok' : testStatus ? 'failed' : ''}`}
+                      role="status"
+                    >
+                      {testStatus ? (
+                        <>
+                          <strong>
+                            {active?.enabled ? '已启用' : '未启用'} ·{' '}
+                            {testStatus.ok ? '测试通过' : '测试失败'} · {testStatus.count} 条 ·{' '}
+                            {testStatus.duration_ms} 毫秒
+                          </strong>
+                          <small>{new Date(testStatus.tested_at_ms).toLocaleString()}</small>
+                          {testStatus.error && <small>{testStatus.error}</small>}
+                          {testStatus.examples.map((example, index) => (
+                            <small key={index}>{example}</small>
+                          ))}
+                          {!active && <small>保存后请再测试一次，以记录此来源的测试状态。</small>}
+                        </>
+                      ) : (
+                        <span>未测试 · {active?.enabled ? '已启用' : '未启用'}</span>
+                      )}
+                    </div>
+                  </div>
                   <Button
                     disabled={
                       saving ||
@@ -526,8 +665,13 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
                     }
                     type="submit"
                   >
-                    {saving ? '保存中…' : active ? '保存修改' : '创建并连接'}
+                    {saving ? '保存中…' : active ? '保存修改' : '创建来源（默认停用）'}
                   </Button>
+                  {notice && (
+                    <p role="status" className="blueprint-notice">
+                      {notice}
+                    </p>
+                  )}
                   {active?.id.startsWith('custom-') && (
                     <button
                       className="blueprint-remove"

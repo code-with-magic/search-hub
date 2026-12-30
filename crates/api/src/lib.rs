@@ -1,5 +1,6 @@
 use actix_files::Files;
 use actix_web::{App, HttpResponse, HttpServer, Responder, web};
+use futures::{StreamExt, channel::mpsc};
 use search_hub_core::{
     ModelConfig, SearchParams, SourceInput, WorkflowLayout, filter::FilterConfig,
 };
@@ -16,6 +17,76 @@ struct Toggle {
 async fn search(hub: web::Data<SearchHub>, params: web::Query<SearchParams>) -> impl Responder {
     match hub.search(params.into_inner()).await {
         Ok(result) => HttpResponse::Ok().json(result),
+        Err(error) => HttpResponse::BadRequest().json(json!({"error": error})),
+    }
+}
+
+async fn search_stream(
+    hub: web::Data<SearchHub>,
+    params: web::Query<SearchParams>,
+) -> impl Responder {
+    let (sender, receiver) = mpsc::unbounded::<String>();
+    let hub = hub.into_inner();
+    let params = params.into_inner();
+    actix_web::rt::spawn(async move {
+        let progress_sender = sender.clone();
+        let outcome = hub
+            .search_with_progress(
+                params,
+                move |completed, total, source_id, results, warnings| {
+                    let event = json!({
+                        "type": "progress", "completed": completed, "total": total,
+                        "source_id": source_id, "results": results, "warnings": warnings
+                    });
+                    let _ = progress_sender.unbounded_send(format!("{event}\n"));
+                },
+            )
+            .await;
+        let event = match outcome {
+            Ok(result) => json!({"type": "complete", "result": result}),
+            Err(error) => json!({"type": "error", "error": error}),
+        };
+        let _ = sender.unbounded_send(format!("{event}\n"));
+    });
+    HttpResponse::Ok()
+        .content_type("application/x-ndjson; charset=utf-8")
+        .insert_header(("Cache-Control", "no-store, no-transform"))
+        .insert_header(("X-Accel-Buffering", "no"))
+        .streaming(receiver.map(|line| Ok::<_, actix_web::Error>(web::Bytes::from(line))))
+}
+
+#[derive(Deserialize)]
+struct TestQuery {
+    q: String,
+}
+
+#[derive(Deserialize)]
+struct DraftTest {
+    q: String,
+    source: SourceInput,
+}
+
+async fn source_tests(hub: web::Data<SearchHub>) -> impl Responder {
+    match hub.source_tests() {
+        Ok(tests) => HttpResponse::Ok().json(tests),
+        Err(error) => HttpResponse::InternalServerError().json(json!({"error": error})),
+    }
+}
+
+async fn test_source(
+    hub: web::Data<SearchHub>,
+    id: web::Path<String>,
+    query: web::Json<TestQuery>,
+) -> impl Responder {
+    match hub.test_source(&id, &query.q).await {
+        Ok(status) => HttpResponse::Ok().json(status),
+        Err(error) => HttpResponse::BadRequest().json(json!({"error": error})),
+    }
+}
+
+async fn test_draft(hub: web::Data<SearchHub>, payload: web::Json<DraftTest>) -> impl Responder {
+    match hub.test_draft(&payload.source, &payload.q).await {
+        Ok(status) => HttpResponse::Ok().json(status),
         Err(error) => HttpResponse::BadRequest().json(json!({"error": error})),
     }
 }
@@ -150,9 +221,13 @@ pub async fn serve(hub: SearchHub, bind: &str) -> io::Result<()> {
         App::new()
             .app_data(web::Data::new(hub.clone()))
             .route("/api/search", web::get().to(search))
+            .route("/api/search/stream", web::get().to(search_stream))
             .route("/api/runs", web::get().to(runs))
             .route("/api/runs/{id}", web::get().to(run))
             .route("/api/sources", web::get().to(sources))
+            .route("/api/sources/tests", web::get().to(source_tests))
+            .route("/api/sources/test", web::post().to(test_draft))
+            .route("/api/sources/{id}/test", web::post().to(test_source))
             .route("/api/sources", web::post().to(add_source))
             .route("/api/sources/policy", web::get().to(command_policy))
             .route("/api/sources/{id}", web::patch().to(toggle_source))

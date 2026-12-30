@@ -15,7 +15,15 @@ import RunsPage from './components/RunsPage'
 const SourcesPage = lazy(() => import('./components/SourcesPage'))
 import SettingsPage from './components/SettingsPage'
 import DispatcherPage from './components/DispatcherPage'
-import type { FilterConfig, Mode, ModelConfig, Page, SearchData, Source } from './types'
+import type {
+  FilterConfig,
+  Mode,
+  ModelConfig,
+  Page,
+  SearchData,
+  SearchProgress,
+  Source,
+} from './types'
 
 const defaultFilter: FilterConfig = {
   exclude_terms: [],
@@ -47,9 +55,12 @@ export default function App() {
   const [mode, setMode] = useState<Mode>('local')
   const [selectedSources, setSelectedSources] = useState<string[] | null>(null)
   const [result, setResult] = useState<SearchData | null>(null)
+  const [progress, setProgress] = useState<SearchProgress | null>(null)
+  const [searchSourceNames, setSearchSourceNames] = useState<string[]>([])
   const [searchedQuery, setSearchedQuery] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [sourceDraftDirty, setSourceDraftDirty] = useState(false)
 
   useEffect(() => {
     Promise.all([
@@ -69,6 +80,13 @@ export default function App() {
   }, [])
 
   function navigate(next: Page) {
+    if (
+      page === 'sources' &&
+      next !== 'sources' &&
+      sourceDraftDirty &&
+      !window.confirm('当前来源有未保存的修改。确定离开吗？')
+    )
+      return
     setPage(next)
     setError('')
   }
@@ -170,18 +188,54 @@ export default function App() {
       return
     }
     setSearchedQuery(text)
+    setSearchSourceNames(
+      enabled.filter((source) => selected.includes(source.id)).map((source) => source.name),
+    )
     setQuery(text)
     setLoading(true)
     setError('')
     setResult(null)
+    setProgress(null)
     try {
       const params = new URLSearchParams({ q: text, mode, limit: '30' })
       if (selected.length !== enabled.length) params.set('sources', selected.join(','))
-      setResult(await request<SearchData>(`/api/search?${params}`))
+      const response = await fetch(`/api/search/stream?${params}`)
+      if (!response.ok || !response.body) throw new Error(`搜索请求失败 (${response.status})`)
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let pending = ''
+      let complete = false
+      const handle = (line: string) => {
+        const event = JSON.parse(line) as
+          | ({ type: 'progress' } & SearchProgress)
+          | { type: 'complete'; result: SearchData }
+          | { type: 'error'; error: string }
+        if (event.type === 'progress') setProgress(event)
+        if (event.type === 'complete') {
+          setResult(event.result)
+          complete = true
+        }
+        if (event.type === 'error') throw new Error(event.error)
+      }
+      try {
+        while (true) {
+          const { value, done } = await reader.read()
+          pending += decoder.decode(value, { stream: !done })
+          const lines = pending.split('\n')
+          pending = lines.pop() || ''
+          for (const line of lines) if (line.trim()) handle(line)
+          if (done) break
+        }
+        if (pending.trim()) handle(pending)
+        if (!complete) throw new Error('搜索连接提前中断，结果尚未完成。')
+      } finally {
+        reader.releaseLock()
+      }
     } catch (reason) {
       setError((reason as Error).message)
     } finally {
       setLoading(false)
+      setProgress(null)
     }
   }
 
@@ -237,6 +291,8 @@ export default function App() {
           modelReady={modelReady}
           filter={filter}
           result={result}
+          progress={progress}
+          searchSourceNames={searchSourceNames}
           searchedQuery={searchedQuery}
           loading={loading}
           error={error}
@@ -251,6 +307,7 @@ export default function App() {
             onAdd={addSource}
             onUpdate={updateSource}
             onRemove={removeSource}
+            onDirtyChange={setSourceDraftDirty}
           />
         </Suspense>
       ) : page === 'runs' ? (
