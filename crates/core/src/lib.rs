@@ -54,6 +54,16 @@ fn default_max_results() -> usize {
     15
 }
 
+pub fn model_key_env_allowed(name: &str) -> bool {
+    (name == "OPENAI_API_KEY"
+        || name
+            .strip_prefix("SEARCH_HUB_MODEL_")
+            .is_some_and(|suffix| !suffix.is_empty()))
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
 fn http_kind() -> String {
     "http".into()
 }
@@ -108,4 +118,25 @@ pub struct SearchParams {
     pub sources: Option<String>,
     pub limit: Option<usize>,
     pub mode: Option<String>,
+}
+
+#[cfg(test)]
+mod model_key_tests {
+    use super::model_key_env_allowed;
+
+    #[test]
+    fn only_dedicated_model_key_names_are_allowed() {
+        assert!(model_key_env_allowed("OPENAI_API_KEY"));
+        assert!(model_key_env_allowed("SEARCH_HUB_MODEL_LOCAL_API_KEY"));
+        for name in [
+            "EXA_API_KEY",
+            "TAVILY_API_KEY",
+            "BRAVE_API_KEY",
+            "KEENABLE_API_KEY",
+            "SEARCH_HUB_MODEL_",
+            "SEARCH_HUB_MODEL_bad",
+        ] {
+            assert!(!model_key_env_allowed(name), "{name}");
+        }
+    }
 }

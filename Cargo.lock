@@ -1658,6 +1658,7 @@ dependencies = [
  "reqwest",
  "search-hub-core",
  "serde_json",
+ "url",
 ]
 
 [[package]]

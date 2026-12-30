@@ -203,7 +203,10 @@ export default function SettingsPage({
             </label>
             <div className="setting-note">
               <KeyRound size={15} />
-              <span>仅保存变量名。密钥需在服务端环境中设置，不会进入数据库或浏览器。</span>
+              <span>
+                仅可使用 OPENAI_API_KEY 或 SEARCH_HUB_MODEL_*
+                专用变量；密钥需在服务端设置，不会进入数据库或浏览器。
+              </span>
             </div>
             <div className="settings-foot">
               <span>{modelStatus || '未配置密钥时自动使用本地模式。'}</span>

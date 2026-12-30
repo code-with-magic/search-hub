@@ -18,6 +18,9 @@ pub(crate) async fn filter(
     hits: Vec<Hit>,
 ) -> Result<AgentDecision, String> {
     let config = store.model()?;
+    if !search_hub_core::model_key_env_allowed(&config.api_key_env) {
+        return Err("model key must use OPENAI_API_KEY or a SEARCH_HUB_MODEL_* variable".into());
+    }
     let key = std::env::var(&config.api_key_env)
         .map_err(|_| format!("environment variable {} is not set", config.api_key_env))?;
     run_with_key(client, &config, query, hits, &key).await

@@ -72,6 +72,34 @@ impl Store {
         ] {
             db.execute("INSERT OR IGNORE INTO sources (id, name, description, enabled) VALUES (?1, ?2, ?3, 1)", params![id, name, description]).map_err(|e| e.to_string())?;
         }
+        for (id, name, description, endpoint) in [
+            (
+                "keenable",
+                "Keenable",
+                "Semantic web search; keyless access available",
+                "https://api.keenable.ai/v1/search/public",
+            ),
+            (
+                "exa",
+                "Exa",
+                "Neural web search with highlights",
+                "https://api.exa.ai/search",
+            ),
+            (
+                "tavily",
+                "Tavily",
+                "Web search for research",
+                "https://api.tavily.com/search",
+            ),
+            (
+                "brave",
+                "Brave Search",
+                "Independent web search index",
+                "https://api.search.brave.com/res/v1/web/search",
+            ),
+        ] {
+            db.execute("INSERT OR IGNORE INTO sources (id, name, description, enabled, endpoint) VALUES (?1, ?2, ?3, 0, ?4)", params![id, name, description, endpoint]).map_err(|e| e.to_string())?;
+        }
         Ok(Self(Arc::new(Mutex::new(db))))
     }
 
@@ -242,7 +270,17 @@ impl Store {
                 "UPDATE sources SET name=?1, description=?2, endpoint=?3, kind=?4, command=?5, args=?6, tool=?7, max_results=?8 WHERE id=?9 AND id LIKE 'custom-%'",
                 params![input.name.trim(), description, input.endpoint, input.kind, input.command, args, tool, input.max_results, id],
             ).map(|changed| changed > 0).map_err(|e| e.to_string())
-        } else if ["wikipedia", "openlibrary", "hackernews"].contains(&id) {
+        } else if [
+            "wikipedia",
+            "openlibrary",
+            "hackernews",
+            "keenable",
+            "exa",
+            "tavily",
+            "brave",
+        ]
+        .contains(&id)
+        {
             // The built-in adapter is fixed; only its display settings and result cap can change.
             db.execute(
                 "UPDATE sources SET name=?1, description=?2, max_results=?3 WHERE id=?4",
@@ -329,13 +367,9 @@ impl Store {
         });
         if !valid_url
             || config.model.trim().is_empty()
-            || config.api_key_env.is_empty()
-            || !config
-                .api_key_env
-                .chars()
-                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            || !search_hub_core::model_key_env_allowed(&config.api_key_env)
         {
-            return Err("Use an HTTPS (or localhost) base URL ending in /, a model name, and an environment variable name".into());
+            return Err("Use an HTTPS (or localhost) base URL ending in /, a model name, and OPENAI_API_KEY or a SEARCH_HUB_MODEL_* variable".into());
         }
         let value = serde_json::to_string(config).map_err(|e| e.to_string())?;
         self.0.lock().map_err(|e| e.to_string())?.execute(
@@ -460,6 +494,46 @@ mod tests {
         assert!(!valid_endpoint("https://user:password@example.org/search"));
     }
     #[test]
+    fn seeds_new_providers_disabled_and_preserves_existing_settings() {
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let sources = store.sources().unwrap();
+        for id in ["keenable", "exa", "tavily", "brave"] {
+            let source = sources.iter().find(|source| source.id == id).unwrap();
+            assert!(!source.enabled, "{id} must opt in to external requests");
+            assert_eq!(source.kind, "http");
+            assert!(source.endpoint.starts_with("https://"));
+        }
+        assert!(store.toggle_source("exa", true).unwrap());
+        assert!(
+            store
+                .update_source(
+                    "exa",
+                    &SourceInput {
+                        name: "Research".into(),
+                        kind: "http".into(),
+                        endpoint: "https://example.org".into(),
+                        command: String::new(),
+                        args: vec![],
+                        tool: String::new(),
+                        description: "Custom label".into(),
+                        max_results: 8,
+                    }
+                )
+                .unwrap()
+        );
+        let source = store
+            .sources()
+            .unwrap()
+            .into_iter()
+            .find(|source| source.id == "exa")
+            .unwrap();
+        assert!(source.enabled);
+        assert_eq!(source.name, "Research");
+        assert_eq!(source.max_results, 8);
+        assert_eq!(source.endpoint, "https://api.exa.ai/search");
+    }
+
+    #[test]
     fn migrates_existing_source_table() {
         let path = std::env::temp_dir().join(format!(
             "search-hub-legacy-{}-{}.sqlite",
@@ -577,6 +651,12 @@ mod tests {
         };
         store.save_model(&model).unwrap();
         assert_eq!(store.model().unwrap().model, "local-model");
+        let mut unsafe_model = model.clone();
+        unsafe_model.api_key_env = "EXA_API_KEY".into();
+        assert!(store.save_model(&unsafe_model).is_err());
+        assert_eq!(store.model().unwrap().api_key_env, "OPENAI_API_KEY");
+        unsafe_model.api_key_env = "SEARCH_HUB_MODEL_LOCAL_KEY".into();
+        store.save_model(&unsafe_model).unwrap();
         let filter = FilterConfig {
             exclude_terms: vec!["spam".into()],
             ..FilterConfig::default()

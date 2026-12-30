@@ -73,6 +73,12 @@ function GraphNode({ data }: NodeProps<Node<GraphData>>) {
     </div>
   )
 }
+const providerCredentials: Record<string, string> = {
+  keenable: '可无密钥使用公开接口；设置 KEENABLE_API_KEY 可使用正式接口。',
+  exa: '在服务端设置 EXA_API_KEY。',
+  tavily: '在服务端设置 TAVILY_API_KEY。',
+  brave: '在服务端设置 BRAVE_API_KEY。',
+}
 const nodeTypes = { card: GraphNode }
 const defaults: SourceInput = {
   name: '',
@@ -394,6 +400,11 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
                     : '配置直接写入搜索服务，保存后立即可用。'}
                 </p>
               </div>
+              {active && providerCredentials[active.id] && (
+                <p className="inspector-credentials">
+                  {providerCredentials[active.id]}密钥不会保存到节点配置中。
+                </p>
+              )}
               {active && (
                 <label className="inspector-toggle">
                   <span>参与并发搜索</span>
@@ -517,7 +528,7 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove }: Props) {
                   >
                     {saving ? '保存中…' : active ? '保存修改' : '创建并连接'}
                   </Button>
-                  {active && (
+                  {active?.id.startsWith('custom-') && (
                     <button
                       className="blueprint-remove"
                       type="button"
