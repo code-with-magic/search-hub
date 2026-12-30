@@ -613,6 +613,13 @@ function Blueprint({ sources, onToggle, onAdd, onUpdate, onRemove, onDirtyChange
                         placeholder="例如：rust programming"
                         value={testQuery}
                         onChange={(event) => setTestQuery(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault()
+                            if (!testing && !saving && testQuery.trim() && !(active && dirty))
+                              void test()
+                          }
+                        }}
                       />
                     </label>
                     <Button
