@@ -4,7 +4,10 @@ use clap::{Parser, Subcommand};
 use search_hub_core::SearchParams;
 use search_hub_service::SearchHub;
 use search_hub_storage::Store;
-use std::{io, path::PathBuf};
+use std::{
+    io::{self, Write},
+    path::PathBuf,
+};
 
 #[derive(Parser)]
 #[command(name = "search-hub", about = "Multi-source search hub")]
@@ -75,7 +78,7 @@ async fn main() -> io::Result<()> {
                 .collect::<Vec<_>>();
             if !quiet {
                 for (_, name) in &source_names {
-                    eprintln!("{name} ... 建立连接 → 等待结果");
+                    let _ = writeln!(io::stderr().lock(), "{name} ... 建立连接 → 等待结果");
                 }
             }
             let params = SearchParams {
@@ -85,7 +88,10 @@ async fn main() -> io::Result<()> {
                 mode: ai.then(|| "ai".into()),
             };
             if !quiet && source_names.is_empty() {
-                eprintln!("没有已启用的匹配来源 → 筛选去重 → 输出");
+                let _ = writeln!(
+                    io::stderr().lock(),
+                    "没有已启用的匹配来源 → 筛选去重 → 输出"
+                );
             }
             let mut warning_count = 0;
             let response = hub
@@ -98,13 +104,17 @@ async fn main() -> io::Result<()> {
                             .unwrap_or(id);
                         let failure = warnings.len() > warning_count;
                         warning_count = warnings.len();
-                        eprintln!(
+                        let _ = writeln!(
+                            io::stderr().lock(),
                             "{name} ... {} ({completed}/{total} 个来源，当前 {} 条结果)",
                             if failure { "失败" } else { "完成" },
                             hits.len()
                         );
                         if completed == total {
-                            eprintln!("全部来源完成 → 汇总 → 筛选去重 → 输出");
+                            let _ = writeln!(
+                                io::stderr().lock(),
+                                "全部来源完成 → 汇总 → 筛选去重 → 输出"
+                            );
                         }
                     }
                 })
