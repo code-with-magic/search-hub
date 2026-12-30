@@ -276,13 +276,16 @@ impl SearchHub {
                 output: hits.len() - input,
                 message,
             });
-            let (mut preview, _) = filter::apply(rank(hits.clone(), query), &config);
+            let mut preview_hits = hits.clone();
+            preview_hits.sort_by(|a, b| a.source.cmp(&b.source));
+            let (mut preview, _) = filter::apply(rank(preview_hits, query), &config);
             preview.truncate(params.limit.unwrap_or(20).clamp(1, 50));
             progress(events.len(), total, &source.id, preview, &warnings);
         }
         let rank_started = Instant::now();
         let offset = started.elapsed().as_millis() as u64;
         let fetched = hits.len();
+        hits.sort_by(|a, b| a.source.cmp(&b.source));
         let ranked = rank(hits, query);
         events.push(TraceEvent {
             step: "rank".into(),
@@ -469,8 +472,8 @@ mod tests {
                     if slow {
                         tokio::time::sleep(Duration::from_millis(150)).await;
                     }
-                    let title = if slow { "Slow" } else { "Fast" };
-                    let body = format!(r#"{{"results":[{{"title":"{title}","url":"https://example.org/{title}"}}]}}"#);
+                    let title = "Shared guide";
+                    let body = format!(r#"{{"results":[{{"title":"{title}","url":"https://example.org/shared"}}]}}"#);
                     socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
                 }));
             }
@@ -521,7 +524,8 @@ mod tests {
         assert_eq!(progress[0].2, fast);
         assert_eq!(progress[0].3.len(), 1);
         assert_eq!(progress[1].2, slow);
-        assert_eq!(result.results.len(), 2);
+        assert_eq!(result.results.len(), 1);
+        assert_eq!(result.results[0].source, slow.min(fast));
         assert_eq!(
             result
                 .trace
